@@ -1,0 +1,18 @@
+.git
+.gitignore
+.workbuddy-ai
+screenshots
+docs
+dist
+*.md
+*.log
+docker-compose.yml
+
+# Frontend dependencies / build output are produced inside the image.
+web/node_modules
+web/dist
+internal/web/dist
+
+# Local tooling
+**/.DS_Store
+**/Thumbs.db

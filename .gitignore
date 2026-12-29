@@ -1,0 +1,47 @@
+# ---------------------------------------------------------------------------
+# Vega — repository ignore rules
+# NOTE: /dist/ is only the repository-root release folder. The embedded web
+# bundle lives in internal/web/dist and is rebuilt from web/ (not committed).
+# ---------------------------------------------------------------------------
+
+# Release artifacts / local packages
+/dist/
+*.tar.gz
+*.log
+
+# Frontend dependencies & build output
+web/node_modules/
+web/dist/
+web/.vite/
+internal/web/dist/*
+!internal/web/dist/README.txt
+
+# Go build output
+/vega
+*.exe
+*.test
+*.out
+
+# Local runtime data
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Android build output & signing material (never commit keys or passwords)
+android/.gradle/
+android/local.properties
+android/build/
+android/app/build/
+android/keystore/keystore.properties
+android/keystore/*.jks
+android/keystore/*.keystore
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local tooling
+.workbuddy-ai/

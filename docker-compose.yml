@@ -1,0 +1,54 @@
+services:
+  vega:
+    image: vega:1.1.0
+    container_name: vega
+    restart: unless-stopped
+    ports:
+      - "8686:8080"   # HTTP
+      - "8443:8443"   # HTTPS (self-signed, TLS 1.2+)
+    environment:
+      TZ: Asia/Shanghai
+      MOVIES_DIR: /media/movies
+      SERIES_DIR: /media/series
+      AUDIOBOOKS_DIR: /media/audiobooks
+      # SSD caches (inside /data). Tune to the free space of your SSD.
+      TRANSCODE_CACHE_MB: "8192"
+      HOT_CACHE_MB: "2048"
+      # Default for hardware acceleration: auto = use the selected GPU, off = CPU only.
+      # Which GPU (核显 / 独显) is chosen in the web UI: 设置 → 播放 → 硬件加速.
+      HWACCEL: auto
+      GOMEMLIMIT: 192MiB
+    volumes:
+      # Must live on the SSD: database, thumbnails, caches, uploaded subtitles.
+      - ./data:/data
+      # Read-only media mounts. Change the host paths to match your fnOS folders.
+      - /vol1/1000/影视/电影:/media/movies:ro
+      - /vol1/1000/影视/剧集:/media/series:ro
+      - /vol1/1000/有声书:/media/audiobooks:ro
+    # --- Hardware transcoding (choose 核显 or 独显 in the UI afterwards) ---
+    # Intel iGPU / AMD iGPU or dGPU (VAAPI): map the render node.
+    # After starting, open 设置 → 播放 → 硬件加速 and pick the GPU you want.
+    devices:
+      - /dev/dri:/dev/dri
+    # NVIDIA dGPU (NVENC): install nvidia-container-toolkit on fnOS, uncomment the
+    # block below (and remove/keep /dev/dri as you like), then pick the NVIDIA
+    # card in 设置 → 播放 → 硬件加速.
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+    # Resource limits keep Vega from starving other services on the NAS.
+    # 1 GB is needed for software transcoding of 4K HDR (HEVC 10-bit) sources;
+    # idle usage is roughly 20-90 MB and hardware transcoding needs far less.
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 2.0
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
