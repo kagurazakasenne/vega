@@ -58,7 +58,7 @@ Vega 反过来做：**你的文件夹是什么样，它就展示什么样。**
 | --- | --- |
 | [`vega-1.1.0-amd64.tar.gz`](https://github.com/kagurazakasenne/vega/releases/download/v1.1.0/vega-1.1.0-amd64.tar.gz) | 离线 Docker 镜像（61.9 MB），`docker load -i` 后得到 `vega:1.1.0` |
 | [`vega-1.1.0-android.apk`](https://github.com/kagurazakasenne/vega/releases/download/v1.1.0/vega-1.1.0-android.apk) | Android 客户端（4.8 MB），Android 10 及以上 |
-| [`Vega-使用说明.pdf`](https://github.com/kagurazakasenne/vega/releases/download/v1.1.0/Vega-%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.pdf) | 13 页图文使用说明 |
+| [`Vega-Manual-zh.pdf`](https://github.com/kagurazakasenne/vega/releases/download/v1.1.0/Vega-Manual-zh.pdf) | 13 页图文使用说明 |
 
 <details>
 <summary>SHA-256 校验值</summary>
