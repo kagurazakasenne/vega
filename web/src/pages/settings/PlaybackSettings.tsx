@@ -7,6 +7,7 @@ import {
   Info,
   RefreshCw,
   Save,
+  SlidersHorizontal,
   Zap,
 } from 'lucide-react';
 import { api, ApiError } from '../../api';
@@ -19,6 +20,52 @@ const MIN_HOT = 64;
 const MAX_HOT = 65536;
 const MIN_TR = 512;
 const MAX_TR = 262144;
+
+const PLAY_POLICIES = [
+  {
+    key: 'auto',
+    label: '智能判断',
+    pill: '推荐',
+    desc: '按浏览器能力自动决定：能直连就直连；只差封装就无损转封装；其余才转码（默认最高 1080p）。',
+  },
+  {
+    key: 'direct',
+    label: '直接播放（直连）',
+    pill: '原画质',
+    desc: '原文件直接发送，不转码、不转封装，画质无损、秒开；HEVC / MKV 等浏览器不支持的格式可能无法播放。',
+  },
+  {
+    key: 'remux',
+    label: '仅转封装',
+    pill: '不重编码',
+    desc: '只把容器换成 MP4，画面不重新编码，通常很快；H.264 的 MKV / TS 最适合。有声书仍按智能判断。',
+  },
+  {
+    key: 'transcode',
+    label: '强制转码',
+    pill: '最兼容',
+    desc: '所有视频都转成 H.264 / AAC，并按下面选择的分辨率输出；兼容性最好，首次播放需要等待转码。',
+  },
+];
+
+const TRANSCODE_HEIGHTS = [
+  { key: 'auto', label: '智能' },
+  { key: '1080', label: '1080p' },
+  { key: '720', label: '720p' },
+  { key: '480', label: '480p' },
+  { key: '360', label: '360p' },
+  { key: 'source', label: '原分辨率' },
+];
+
+function policyLabel(key: string): string {
+  return PLAY_POLICIES.find((p) => p.key === key)?.label ?? '智能判断';
+}
+
+function heightLabel(key: string): string {
+  if (key === 'auto') return '智能（最高 1080p）';
+  if (key === 'source') return '原分辨率';
+  return `${key}p`;
+}
 
 function gpuOptionId(g: GPUInfo): string {
   return g.id;
@@ -35,6 +82,8 @@ export default function PlaybackSettings() {
   const [hotMB, setHotMB] = useState('');
   const [trMB, setTrMB] = useState('');
   const [hwChoice, setHwChoice] = useState('auto');
+  const [playPolicy, setPlayPolicy] = useState('auto');
+  const [trHeight, setTrHeight] = useState('auto');
   const [dirty, setDirty] = useState(false);
 
   const apply = useCallback((st: CacheStatus) => {
@@ -43,6 +92,8 @@ export default function PlaybackSettings() {
     setHotMB(String(Math.round(st.hot_limit_bytes / 1048576)));
     setTrMB(String(Math.round(st.transcode_limit_bytes / 1048576)));
     setHwChoice(st.hw_choice || 'auto');
+    setPlayPolicy(st.play_policy || 'auto');
+    setTrHeight(st.transcode_height || 'auto');
     setDirty(false);
   }, []);
 
@@ -93,6 +144,8 @@ export default function PlaybackSettings() {
           transcode_limit_mb: Math.round(tr),
           hw_accel: hwChoice !== 'off',
           hw_device: hwChoice,
+          play_policy: playPolicy,
+          transcode_height: trHeight,
         },
       });
       apply(st);
@@ -224,6 +277,74 @@ export default function PlaybackSettings() {
         )}
       </section>
 
+      {/* Playback policy & transcode resolution */}
+      <section className="card set-card">
+        <header className="set-card-head">
+          <span className="set-icon">
+            <SlidersHorizontal size={20} />
+          </span>
+          <div className="set-card-title">
+            <h3>播放方式与转码分辨率</h3>
+            <p>默认由系统智能判断（能直连就直连，只差封装就无损转封装，其余才转码）。也可以在这里固定播放方式与输出分辨率；播放页右下角还能临时切换。</p>
+          </div>
+          <div className="set-card-status">
+            <span className="pill pill-accent">
+              {policyLabel(playPolicy)}
+              {playPolicy === 'transcode' ? ` · ${heightLabel(trHeight)}` : ''}
+            </span>
+          </div>
+        </header>
+
+        <div className="gpu-options" role="radiogroup" aria-label="播放方式">
+          {PLAY_POLICIES.map((p) => {
+            const active = playPolicy === p.key;
+            return (
+              <label key={p.key} className={`gpu-opt ${active ? 'is-active' : ''}`}>
+                <input type="radio" name="play-policy" checked={active} onChange={() => mark(setPlayPolicy)(p.key)} />
+                <span className="gpu-radio" aria-hidden="true" />
+                <span className="gpu-body">
+                  <span className="gpu-title">
+                    <strong>{p.label}</strong>
+                    <span className={`pill ${p.key === 'auto' ? 'pill-accent' : 'pill-muted'}`}>{p.pill}</span>
+                  </span>
+                  <small>{p.desc}</small>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+
+        <div className="cache-block">
+          <div className="cache-head">
+            <div>
+              <strong>转码分辨率</strong>
+              <p>
+                仅在「强制转码」时生效，当前为 <b>{heightLabel(trHeight)}</b>。
+                {trHeight === 'source' ? ' 不缩放分辨率，4K 转码会明显更慢、更占 CPU / 显卡。' : ''}
+              </p>
+            </div>
+          </div>
+          <div className={`speed-picker ${playPolicy !== 'transcode' ? 'is-disabled' : ''}`} role="radiogroup" aria-label="转码分辨率">
+            {TRANSCODE_HEIGHTS.map((h) => (
+              <button
+                key={h.key}
+                type="button"
+                role="radio"
+                aria-checked={trHeight === h.key}
+                disabled={playPolicy !== 'transcode'}
+                className={trHeight === h.key ? 'is-active' : ''}
+                onClick={() => mark(setTrHeight)(h.key)}
+              >
+                {h.label}
+              </button>
+            ))}
+          </div>
+          <small className="cache-hint">
+            「智能」只在片源高于 1080p 时缩到 1080p；选择固定分辨率不会放大低于该分辨率的片源。直连与转封装始终不缩放。
+          </small>
+        </div>
+      </section>
+
       {/* SSD caches */}
       <section className="card set-card">
         <header className="set-card-head">
@@ -328,9 +449,17 @@ export default function PlaybackSettings() {
               <Cpu size={15} /> 正在处理的任务
             </div>
             {status.jobs.map((j) => (
-              <div key={j.media_id} className="job-row">
+              <div key={`${j.media_id}-${j.mode}-${j.height || ''}`} className="job-row">
                 <span className="job-id">#{j.media_id}</span>
-                <span className={`pill ${j.hw ? 'pill-gold' : 'pill-muted'}`}>{j.hw ? '硬件加速' : j.mode === 'remux' ? '转封装' : '软件转码'}</span>
+                <span className={`pill ${j.hw ? 'pill-gold' : 'pill-muted'}`}>
+                  {j.hw
+                    ? `硬件加速${j.mode === 'transcode' && j.height && j.height !== 'auto' ? ` · ${j.height === 'source' ? '原分辨率' : `${j.height}p`}` : ''}`
+                    : j.mode === 'remux'
+                      ? '转封装'
+                      : j.mode === 'transcode' && j.height && j.height !== 'auto'
+                        ? `转码 · ${j.height === 'source' ? '原分辨率' : `${j.height}p`}`
+                        : '软件转码'}
+                </span>
                 <span className="job-state">
                   {j.status === 'queued' ? '排队中' : j.status === 'running' ? `处理中 ${percentText(j.progress)}` : j.status === 'ready' ? '已完成' : '失败'}
                 </span>

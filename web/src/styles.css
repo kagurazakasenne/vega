@@ -1032,13 +1032,6 @@ code {
   opacity: 0.2;
 }
 
-.auth-theme {
-  position: absolute;
-  top: 18px;
-  right: 18px;
-  z-index: 2;
-}
-
 .auth-card {
   position: relative;
   z-index: 1;
@@ -2858,6 +2851,14 @@ code {
   font-size: 12px;
 }
 
+.speed-picker.is-disabled {
+  opacity: 0.55;
+}
+
+.speed-picker button:disabled {
+  cursor: not-allowed;
+}
+
 /* seek bar */
 
 .seek {
@@ -3319,6 +3320,30 @@ code {
   transform: scale(0.95);
 }
 
+.watch-plan-btn {
+  height: 34px;
+  padding: 0 12px;
+  margin-right: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 660;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  transition: background-color 0.2s, transform 0.18s var(--ease-spring);
+}
+
+.watch-plan-btn:hover,
+.watch-plan-btn.is-active {
+  background: rgba(110, 121, 238, 0.42);
+}
+
+.watch-plan-btn:active {
+  transform: scale(0.95);
+}
+
 .watch-pop {
   position: absolute;
   right: 16px;
@@ -3341,6 +3366,10 @@ code {
 .watch-pop-speed {
   width: min(330px, calc(100vw - 24px));
   align-items: stretch;
+}
+
+.watch-pop-plan .sub-list {
+  max-height: 330px;
 }
 
 .watch-pop-speed .speed-picker {

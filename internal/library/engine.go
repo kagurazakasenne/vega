@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,17 +29,43 @@ const (
 	metaTransLimitMB     = "transcode_cache_mb"
 	metaHWAccel          = "hw_accel"
 	metaHWDevice         = "hw_device"
+	metaPlayPolicy       = "play_policy"
+	metaTransHeight      = "transcode_height"
 	minHotLimitMB        = 64
 	maxHotLimitMB        = 64 * 1024
 	minTransLimitMB      = 512
 	maxTransLimitMB      = 256 * 1024
 )
 
+// Playback policies and transcode heights accepted by the settings API and
+// by per-request prepare overrides.
+var (
+	playPolicies = map[string]bool{"auto": true, "direct": true, "remux": true, "transcode": true}
+	transHeights = map[string]bool{"auto": true, "source": true, "1080": true, "720": true, "480": true, "360": true}
+)
+
+// PlayPlan is how one media file is delivered to a client.
+type PlayPlan struct {
+	Mode   string // direct | remux | transcode (effective mode, never "auto")
+	Height string // video transcode target: auto (smart, 1080 cap) | source | 1080 | 720 | 480 | 360
+}
+
+// PlayRequest optionally overrides the server's playback setting for a single
+// playback session. Empty values (or "auto") mean "follow the server setting".
+type PlayRequest struct {
+	Mode   string `json:"mode,omitempty"`
+	Height string `json:"height,omitempty"`
+}
+
 // Job is one on-demand remux/transcode task. Jobs live in memory: a restart
-// simply forgets them and the browser asks again when needed.
+// simply forgets them and the browser asks again when needed. Jobs are keyed
+// by media + plan so switching quality never cancels or mixes up another
+// variant's output.
 type Job struct {
+	Key      string
 	MediaID  int64
 	Mode     string
+	Height   string // auto | source | 1080 | 720 | 480 | 360 (video transcode only)
 	Status   string // queued | running | ready | error
 	Progress float64
 	Speed    string
@@ -50,9 +77,9 @@ type Job struct {
 
 func (j *Job) info() model.PlayInfo {
 	return model.PlayInfo{
-		MediaID: j.MediaID, Mode: j.Mode, Status: j.Status, Progress: j.Progress,
+		MediaID: j.MediaID, Mode: j.Mode, Height: j.Height, Status: j.Status, Progress: j.Progress,
 		Speed: j.Speed, ETASeconds: j.ETA, Message: j.Message, HW: j.HW,
-		StreamURL: fmt.Sprintf("/api/media/%d/stream", j.MediaID),
+		StreamURL: streamURL(j.MediaID, PlayPlan{Mode: j.Mode, Height: j.Height}),
 	}
 }
 
@@ -62,6 +89,8 @@ type CacheSettings struct {
 	TranscodeLimitMB int64  `json:"transcode_limit_mb"`
 	HWAccel          bool   `json:"hw_accel"`
 	HWDevice         string `json:"hw_device"` // auto | off | <gpu id>
+	PlayPolicy       string `json:"play_policy"`      // auto | direct | remux | transcode
+	TranscodeHeight  string `json:"transcode_height"` // auto | source | 1080 | 720 | 480 | 360
 }
 
 // Engine prepares playable streams: direct files are served as-is (audio
@@ -78,8 +107,8 @@ type Engine struct {
 	gpus         []model.GPUInfo
 
 	mu    sync.Mutex
-	jobs  map[int64]*Job
-	queue chan int64
+	jobs  map[string]*Job
+	queue chan string
 
 	hotMu      sync.Mutex
 	hotPending map[int64]bool
@@ -98,7 +127,7 @@ func NewEngine(cfg config.Config, db *store.Store) (*Engine, error) {
 	e := &Engine{
 		cfg: cfg, db: db, ffmpeg: cfg.FFmpegPath, transcodeDir: transcodeDir, hotDir: hotDir,
 		defaultHotMB: cfg.HotCacheMB, defaultTrMB: cfg.TranscodeCacheMB,
-		jobs: map[int64]*Job{}, queue: make(chan int64, 64),
+		jobs: map[string]*Job{}, queue: make(chan string, 64),
 		hotPending: map[int64]bool{}, hotQueue: make(chan int64, 32),
 	}
 	e.gpus = detectGPUs(cfg.FFmpegPath, cfg.HWAccel)
@@ -200,15 +229,36 @@ func (e *Engine) metaInt(ctx context.Context, key string, fallback int64) int64 
 	return v
 }
 
+func (e *Engine) metaStr(ctx context.Context, key, fallback string) string {
+	raw, err := e.db.GetMeta(ctx, key)
+	if err != nil {
+		return fallback
+	}
+	if v := strings.TrimSpace(raw); v != "" {
+		return v
+	}
+	return fallback
+}
+
 func (e *Engine) Settings(ctx context.Context) CacheSettings {
 	choice := e.hwChoice(ctx)
 	_, enabled := e.pickGPU(choice)
+	policy := e.metaStr(ctx, metaPlayPolicy, "auto")
+	if !playPolicies[policy] {
+		policy = "auto"
+	}
+	height := e.metaStr(ctx, metaTransHeight, "auto")
+	if !transHeights[height] {
+		height = "auto"
+	}
 	return CacheSettings{
 		HotEnabled:       e.metaBool(ctx, metaHotEnabled, e.defaultHotMB > 0),
 		HotLimitMB:       e.metaInt(ctx, metaHotLimitMB, e.defaultHotMB),
 		TranscodeLimitMB: e.metaInt(ctx, metaTransLimitMB, e.defaultTrMB),
 		HWAccel:          enabled,
 		HWDevice:         choice,
+		PlayPolicy:       policy,
+		TranscodeHeight:  height,
 	}
 }
 
@@ -248,6 +298,23 @@ func (e *Engine) SetSettings(ctx context.Context, in CacheSettings) error {
 			return errors.New("未检测到所选的显卡设备，请刷新后重试")
 		}
 	}
+	// Playback policy / height: an omitted field keeps the stored value so
+	// older clients that only send the cache fields do not reset them.
+	current := e.Settings(ctx)
+	policy := strings.ToLower(strings.TrimSpace(in.PlayPolicy))
+	if policy == "" {
+		policy = current.PlayPolicy
+	}
+	if !playPolicies[policy] {
+		return errors.New("不支持的播放方式")
+	}
+	height := strings.ToLower(strings.TrimSpace(in.TranscodeHeight))
+	if height == "" {
+		height = current.TranscodeHeight
+	}
+	if !transHeights[height] {
+		return errors.New("不支持的转码分辨率")
+	}
 	flag := func(b bool) string {
 		if b {
 			return "1"
@@ -255,6 +322,12 @@ func (e *Engine) SetSettings(ctx context.Context, in CacheSettings) error {
 		return "0"
 	}
 	if err := e.db.SetMeta(ctx, metaHotEnabled, flag(in.HotEnabled)); err != nil {
+		return err
+	}
+	if err := e.db.SetMeta(ctx, metaPlayPolicy, policy); err != nil {
+		return err
+	}
+	if err := e.db.SetMeta(ctx, metaTransHeight, height); err != nil {
 		return err
 	}
 	if err := e.db.SetMeta(ctx, metaHotLimitMB, strconv.FormatInt(in.HotLimitMB, 10)); err != nil {
@@ -303,18 +376,138 @@ func (e *Engine) CacheStatus(ctx context.Context) model.CacheStatus {
 		HotEnabled: st.HotEnabled, HotLimitBytes: st.HotLimitMB * 1024 * 1024, HotUsedBytes: hotUsed, HotFiles: hotFiles,
 		TranscodeLimitBytes: st.TranscodeLimitMB * 1024 * 1024, TranscodeUsedBytes: trUsed, TranscodeFiles: trFiles,
 		HWAccel: enabled, HWAvailable: e.HWAvailable(), HWDevice: active.ID, HWBackend: active.Backend,
-		HWChoice: st.HWDevice, GPUs: gpus, Jobs: jobs,
+		HWChoice: st.HWDevice, PlayPolicy: st.PlayPolicy, TranscodeHeight: st.TranscodeHeight,
+		GPUs: gpus, Jobs: jobs,
 	}
+}
+
+// ---------- playback plans ----------
+
+// ErrInvalidPlan is returned when a requested playback mode or transcode
+// height is not supported.
+var ErrInvalidPlan = errors.New("播放参数无效")
+
+func invalidPlan(format string, args ...any) error {
+	return fmt.Errorf("%w：%s", ErrInvalidPlan, fmt.Sprintf(format, args...))
+}
+
+func normalizePlan(mf store.MediaFile, p PlayPlan) PlayPlan {
+	if p.Mode != "transcode" || mf.Kind == "audio" || p.Height == "" {
+		p.Height = "auto"
+	}
+	return p
+}
+
+// planHeight is the height reported in API responses: only video transcodes
+// carry one.
+func planHeight(mf store.MediaFile, p PlayPlan) string {
+	p = normalizePlan(mf, p)
+	if p.Mode != "transcode" || mf.Kind == "audio" {
+		return ""
+	}
+	return p.Height
+}
+
+func streamURL(mediaID int64, p PlayPlan) string {
+	q := url.Values{}
+	q.Set("mode", p.Mode)
+	if p.Mode == "transcode" {
+		h := p.Height
+		if h == "" {
+			h = "auto"
+		}
+		q.Set("h", h)
+	}
+	return fmt.Sprintf("/api/media/%d/stream?%s", mediaID, q.Encode())
+}
+
+// effectivePlan maps a playback policy onto one file. "auto" is the smart
+// decision stored at scan time (direct / remux / transcode).
+func effectivePlan(mf store.MediaFile, policy, height string) PlayPlan {
+	mode := mf.PlayMode
+	switch policy {
+	case "direct":
+		mode = "direct"
+	case "remux":
+		if mf.Kind != "audio" {
+			mode = "remux"
+		}
+	case "transcode":
+		mode = "transcode"
+	}
+	return normalizePlan(mf, PlayPlan{Mode: mode, Height: height})
+}
+
+// resolvePlan merges the server playback setting with an optional per-request
+// override.
+func (e *Engine) resolvePlan(ctx context.Context, mf store.MediaFile, req PlayRequest) (PlayPlan, error) {
+	st := e.Settings(ctx)
+	policy, height := st.PlayPolicy, st.TranscodeHeight
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if mode != "" && mode != "auto" && mode != "server" {
+		if !playPolicies[mode] {
+			return PlayPlan{}, invalidPlan("不支持的播放方式：%s", req.Mode)
+		}
+		policy = mode
+	}
+	h := strings.ToLower(strings.TrimSpace(req.Height))
+	if h != "" && h != "auto" {
+		if !transHeights[h] {
+			return PlayPlan{}, invalidPlan("不支持的转码分辨率：%s", req.Height)
+		}
+		height = h
+	}
+	return effectivePlan(mf, policy, height), nil
+}
+
+// StreamPlan resolves the plan encoded in a stream URL. An empty mode keeps
+// backwards compatibility: it follows the server's current playback setting.
+func (e *Engine) StreamPlan(ctx context.Context, mf store.MediaFile, mode, height string) (PlayPlan, error) {
+	m := strings.ToLower(strings.TrimSpace(mode))
+	if m == "" || m == "auto" {
+		return e.resolvePlan(ctx, mf, PlayRequest{})
+	}
+	if !playPolicies[m] {
+		return PlayPlan{}, invalidPlan("不支持的播放方式：%s", mode)
+	}
+	if mf.Kind == "audio" && m == "remux" {
+		m = mf.PlayMode
+	}
+	if m != "transcode" {
+		return normalizePlan(mf, PlayPlan{Mode: m}), nil
+	}
+	h := strings.ToLower(strings.TrimSpace(height))
+	if h == "" {
+		h = "auto"
+	}
+	if !transHeights[h] {
+		return PlayPlan{}, invalidPlan("不支持的转码分辨率：%s", height)
+	}
+	return normalizePlan(mf, PlayPlan{Mode: m, Height: h}), nil
+}
+
+func jobKey(mediaID int64, plan PlayPlan) string {
+	if plan.Height == "" || plan.Height == "auto" {
+		return fmt.Sprintf("%d:%s", mediaID, plan.Mode)
+	}
+	return fmt.Sprintf("%d:%s:%s", mediaID, plan.Mode, plan.Height)
 }
 
 // ---------- paths ----------
 
-func (e *Engine) outputPath(mf store.MediaFile) string {
+func (e *Engine) outputPath(mf store.MediaFile, plan PlayPlan) string {
+	plan = normalizePlan(mf, plan)
 	ext := ".mp4"
 	if mf.Kind == "audio" {
 		ext = ".mp3"
 	}
-	return filepath.Join(e.transcodeDir, fmt.Sprintf("%d-%d-%d-%s%s", mf.ID, mf.Mtime, mf.Size, mf.PlayMode, ext))
+	// Keep the legacy file name for the smart default plan so existing
+	// transcode/remux caches stay valid across upgrades.
+	key := plan.Mode
+	if plan.Mode != mf.PlayMode || plan.Height != "auto" {
+		key = plan.Mode + "-" + plan.Height
+	}
+	return filepath.Join(e.transcodeDir, fmt.Sprintf("%d-%d-%d-%s%s", mf.ID, mf.Mtime, mf.Size, key, ext))
 }
 
 func (e *Engine) partPath(out string) string {
@@ -342,8 +535,9 @@ func (e *Engine) fileReady(path string) bool {
 
 // ResolveStream returns the file that should be served for a media item.
 // ok=false means the media needs preparation first.
-func (e *Engine) ResolveStream(ctx context.Context, mf store.MediaFile) (string, bool) {
-	if mf.PlayMode == "direct" {
+func (e *Engine) ResolveStream(ctx context.Context, mf store.MediaFile, plan PlayPlan) (string, bool) {
+	plan = normalizePlan(mf, plan)
+	if plan.Mode == "direct" {
 		if mf.Kind == "audio" {
 			if e.metaBool(ctx, metaHotEnabled, e.defaultHotMB > 0) {
 				hp := e.hotPath(mf)
@@ -355,7 +549,7 @@ func (e *Engine) ResolveStream(ctx context.Context, mf store.MediaFile) (string,
 		}
 		return mf.FilePath, true
 	}
-	out := e.outputPath(mf)
+	out := e.outputPath(mf, plan)
 	if e.fileReady(out) {
 		return out, true
 	}
@@ -364,43 +558,50 @@ func (e *Engine) ResolveStream(ctx context.Context, mf store.MediaFile) (string,
 
 // ---------- prepare / jobs ----------
 
-func (e *Engine) idleInfo(mf store.MediaFile) model.PlayInfo {
+func (e *Engine) idleInfo(mf store.MediaFile, plan PlayPlan) model.PlayInfo {
 	return model.PlayInfo{
-		MediaID: mf.ID, Mode: mf.PlayMode, Status: "idle", Progress: 0,
-		StreamURL: fmt.Sprintf("/api/media/%d/stream", mf.ID),
+		MediaID: mf.ID, Mode: plan.Mode, Height: planHeight(mf, plan), Status: "idle", Progress: 0,
+		StreamURL: streamURL(mf.ID, plan),
 	}
 }
 
 // Prepare returns the current play info and starts a remux/transcode job when
-// one is needed and not already running or cached.
-func (e *Engine) Prepare(ctx context.Context, mediaID int64) (model.PlayInfo, error) {
+// one is needed and not already running or cached. req may override the
+// server's playback policy for this playback session.
+func (e *Engine) Prepare(ctx context.Context, mediaID int64, req PlayRequest) (model.PlayInfo, error) {
 	mf, err := e.db.MediaFile(ctx, mediaID)
 	if err != nil {
 		return model.PlayInfo{}, err
 	}
-	if mf.PlayMode == "direct" {
-		return model.PlayInfo{MediaID: mf.ID, Mode: "direct", Status: "ready", Progress: 100, StreamURL: fmt.Sprintf("/api/media/%d/stream", mf.ID)}, nil
+	plan, err := e.resolvePlan(ctx, mf, req)
+	if err != nil {
+		return model.PlayInfo{}, err
 	}
-	out := e.outputPath(mf)
-	if e.fileReady(out) {
-		return model.PlayInfo{MediaID: mf.ID, Mode: mf.PlayMode, Status: "ready", Progress: 100, StreamURL: fmt.Sprintf("/api/media/%d/stream", mf.ID)}, nil
+	url := streamURL(mf.ID, plan)
+	if plan.Mode == "direct" {
+		return model.PlayInfo{MediaID: mf.ID, Mode: "direct", Status: "ready", Progress: 100, StreamURL: url}, nil
 	}
+	if e.fileReady(e.outputPath(mf, plan)) {
+		return model.PlayInfo{MediaID: mf.ID, Mode: plan.Mode, Height: planHeight(mf, plan), Status: "ready", Progress: 100, StreamURL: url}, nil
+	}
+	key := jobKey(mf.ID, plan)
 	e.mu.Lock()
-	if j, ok := e.jobs[mediaID]; ok && j.Status != "error" {
+	if j, ok := e.jobs[key]; ok && j.Status != "error" {
 		info := j.info()
 		e.mu.Unlock()
 		return info, nil
 	}
-	j := &Job{MediaID: mediaID, Mode: mf.PlayMode, Status: "queued", HW: e.Settings(ctx).HWAccel && mf.PlayMode == "transcode"}
-	e.jobs[mediaID] = j
+	j := &Job{Key: key, MediaID: mf.ID, Mode: plan.Mode, Height: planHeight(mf, plan), Status: "queued",
+		HW: e.Settings(ctx).HWAccel && plan.Mode == "transcode"}
+	e.jobs[key] = j
 	info := j.info()
 	e.mu.Unlock()
 
 	select {
-	case e.queue <- mediaID:
+	case e.queue <- key:
 	default:
 		e.mu.Lock()
-		delete(e.jobs, mediaID)
+		delete(e.jobs, key)
 		e.mu.Unlock()
 		return model.PlayInfo{}, errors.New("转码队列已满，请稍后再试")
 	}
@@ -408,42 +609,51 @@ func (e *Engine) Prepare(ctx context.Context, mediaID int64) (model.PlayInfo, er
 }
 
 // PrepareStatus returns the state of a prepare job without starting one.
-func (e *Engine) PrepareStatus(ctx context.Context, mediaID int64) (model.PlayInfo, error) {
+func (e *Engine) PrepareStatus(ctx context.Context, mediaID int64, req PlayRequest) (model.PlayInfo, error) {
 	mf, err := e.db.MediaFile(ctx, mediaID)
 	if err != nil {
 		return model.PlayInfo{}, err
 	}
-	if mf.PlayMode == "direct" {
-		return model.PlayInfo{MediaID: mf.ID, Mode: "direct", Status: "ready", Progress: 100, StreamURL: fmt.Sprintf("/api/media/%d/stream", mf.ID)}, nil
+	plan, err := e.resolvePlan(ctx, mf, req)
+	if err != nil {
+		return model.PlayInfo{}, err
 	}
-	if e.fileReady(e.outputPath(mf)) {
-		return model.PlayInfo{MediaID: mf.ID, Mode: mf.PlayMode, Status: "ready", Progress: 100, StreamURL: fmt.Sprintf("/api/media/%d/stream", mf.ID)}, nil
+	url := streamURL(mf.ID, plan)
+	if plan.Mode == "direct" {
+		return model.PlayInfo{MediaID: mf.ID, Mode: "direct", Status: "ready", Progress: 100, StreamURL: url}, nil
 	}
+	if e.fileReady(e.outputPath(mf, plan)) {
+		return model.PlayInfo{MediaID: mf.ID, Mode: plan.Mode, Height: planHeight(mf, plan), Status: "ready", Progress: 100, StreamURL: url}, nil
+	}
+	key := jobKey(mf.ID, plan)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if j, ok := e.jobs[mediaID]; ok {
+	if j, ok := e.jobs[key]; ok {
 		return j.info(), nil
 	}
-	return e.idleInfo(mf), nil
+	return e.idleInfo(mf, plan), nil
 }
 
-// CancelPrepare aborts a queued/running job and discards its partial output.
+// CancelPrepare aborts queued/running jobs for a media item and discards
+// their partial outputs.
 func (e *Engine) CancelPrepare(mediaID int64) {
 	e.mu.Lock()
-	j, ok := e.jobs[mediaID]
-	if ok {
+	for key, j := range e.jobs {
+		if j.MediaID != mediaID {
+			continue
+		}
 		if j.cancel != nil {
 			j.cancel()
 		}
-		delete(e.jobs, mediaID)
+		delete(e.jobs, key)
 	}
 	e.mu.Unlock()
 }
 
 func (e *Engine) transcodeWorker() {
-	for id := range e.queue {
+	for key := range e.queue {
 		e.mu.Lock()
-		j := e.jobs[id]
+		j := e.jobs[key]
 		e.mu.Unlock()
 		if j == nil {
 			continue
@@ -469,7 +679,8 @@ func (e *Engine) runTranscode(ctx context.Context, j *Job) {
 		e.setJob(j, func(j *Job) { j.Status = "error"; j.Message = "媒体文件不存在" })
 		return
 	}
-	out := e.outputPath(mf)
+	plan := normalizePlan(mf, PlayPlan{Mode: j.Mode, Height: j.Height})
+	out := e.outputPath(mf, plan)
 	if e.fileReady(out) {
 		e.setJob(j, func(j *Job) { j.Status = "ready"; j.Progress = 100 })
 		return
@@ -479,11 +690,11 @@ func (e *Engine) runTranscode(ctx context.Context, j *Job) {
 	e.setJob(j, func(j *Job) { j.Status = "running"; j.Progress = 0; j.Message = "" })
 
 	gpu, hwOn := e.resolveHW(ctx)
-	if mf.PlayMode != "transcode" {
+	if plan.Mode != "transcode" {
 		hwOn = false
 	}
 	run := func(hw, tonemap bool) error {
-		args := e.buildArgs(mf, part, hw, gpu, tonemap)
+		args := e.buildArgs(mf, plan, part, hw, gpu, tonemap)
 		return e.execFFmpeg(ctx, args, mf.DurationMS, func(pct float64, speed string, eta int64) {
 			e.setJob(j, func(j *Job) {
 				j.Progress = pct
@@ -497,7 +708,7 @@ func (e *Engine) runTranscode(ctx context.Context, j *Job) {
 	// colours are not washed out. If the ffmpeg build lacks the zscale filter
 	// the plain filter chain is used instead.
 	runSW := func() error {
-		if mf.HDR && mf.PlayMode == "transcode" {
+		if mf.HDR && plan.Mode == "transcode" {
 			if err := run(false, true); err == nil {
 				return nil
 			} else if ctx.Err() != nil {
@@ -550,8 +761,8 @@ func (e *Engine) runTranscode(ctx context.Context, j *Job) {
 	// The cached file is now authoritative (PrepareStatus reports "ready" from
 	// disk), so the finished job is removed instead of lingering in the UI.
 	e.mu.Lock()
-	if e.jobs[j.MediaID] == j {
-		delete(e.jobs, j.MediaID)
+	if e.jobs[j.Key] == j {
+		delete(e.jobs, j.Key)
 	}
 	e.mu.Unlock()
 }
@@ -559,10 +770,10 @@ func (e *Engine) runTranscode(ctx context.Context, j *Job) {
 func (e *Engine) finishError(ctx context.Context, j *Job, part string, err error) {
 	_ = os.Remove(part)
 	e.mu.Lock()
-	still := e.jobs[j.MediaID] == j
+	still := e.jobs[j.Key] == j
 	if still {
 		if ctx.Err() != nil {
-			delete(e.jobs, j.MediaID)
+			delete(e.jobs, j.Key)
 		} else {
 			msg := friendlyFFmpegError(err)
 			j.Status = "error"
@@ -594,7 +805,30 @@ func friendlyFFmpegError(err error) string {
 	return "转码失败：" + msg
 }
 
-func (e *Engine) buildArgs(mf store.MediaFile, out string, hw bool, gpu model.GPUInfo, tonemap bool) []string {
+// targetHeight returns the output height for a video transcode. 0 means "keep
+// the source resolution": explicit targets never upscale a smaller source.
+func targetHeight(srcH int, height string) int {
+	switch height {
+	case "", "source":
+		return 0
+	case "auto":
+		if srcH > 1080 {
+			return 1080
+		}
+		return 0
+	}
+	n, err := strconv.Atoi(height)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	if srcH > 0 && srcH <= n {
+		return 0
+	}
+	return n
+}
+
+func (e *Engine) buildArgs(mf store.MediaFile, plan PlayPlan, out string, hw bool, gpu model.GPUInfo, tonemap bool) []string {
+	plan = normalizePlan(mf, plan)
 	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error", "-y"}
 	if mf.Kind == "audio" {
 		args = append(args, "-i", mf.FilePath, "-vn", "-map", "0:a:0",
@@ -602,7 +836,7 @@ func (e *Engine) buildArgs(mf store.MediaFile, out string, hw bool, gpu model.GP
 			"-map_chapters", "-1", "-progress", "pipe:1", "-nostats", out)
 		return args
 	}
-	if mf.PlayMode == "remux" {
+	if plan.Mode == "remux" {
 		args = append(args, "-i", mf.FilePath, "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn", "-c:v", "copy")
 		switch strings.ToLower(mf.AudioCodec) {
 		case "", "aac", "mp3":
@@ -614,10 +848,10 @@ func (e *Engine) buildArgs(mf store.MediaFile, out string, hw bool, gpu model.GP
 		return args
 	}
 	// full transcode to H.264/AAC
+	th := targetHeight(mf.Height, plan.Height)
 	if hw && gpu.Backend == "vaapi" {
 		args = append(args, "-vaapi_device", gpu.Node, "-i", mf.FilePath, "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn")
-		if mf.Height > 1080 && mf.Width > 0 {
-			th := 1080
+		if th > 0 && mf.Height > 0 && mf.Width > 0 {
 			tw := mf.Width * th / mf.Height
 			tw -= tw % 2
 			args = append(args, "-vf", fmt.Sprintf("format=nv12,hwupload,scale_vaapi=w=%d:h=%d", tw, th))
@@ -630,8 +864,8 @@ func (e *Engine) buildArgs(mf store.MediaFile, out string, hw bool, gpu model.GP
 	}
 	if hw && gpu.Backend == "nvenc" {
 		args = append(args, "-hwaccel", "cuda", "-i", mf.FilePath, "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn")
-		if mf.Height > 1080 {
-			args = append(args, "-vf", "scale=-2:1080,setsar=1")
+		if th > 0 {
+			args = append(args, "-vf", fmt.Sprintf("scale=-2:%d,setsar=1", th))
 		}
 		args = append(args, "-c:v", "h264_nvenc", "-preset", "p4", "-cq", "24", "-b:v", "0", "-pix_fmt", "yuv420p",
 			"-c:a", "aac", "-b:a", "192k", "-ac", "2",
@@ -640,10 +874,10 @@ func (e *Engine) buildArgs(mf store.MediaFile, out string, hw bool, gpu model.GP
 	}
 	args = append(args, "-i", mf.FilePath, "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn")
 	vf := ""
-	if mf.Height > 1080 {
+	if th > 0 {
 		// setsar=1 keeps square pixels: without it ffmpeg stores a slightly
 		// non-square SAR when the width had to be rounded to an even number.
-		vf = "scale=-2:1080:flags=bicubic,setsar=1"
+		vf = fmt.Sprintf("scale=-2:%d:flags=bicubic,setsar=1", th)
 	}
 	if tonemap && mf.HDR {
 		// Downscale first (in 10-bit), then tone-map in linear light and

@@ -16,6 +16,7 @@ import com.vega.media.core.formatTime
 import com.vega.media.core.greeting
 import com.vega.media.core.joinUrl
 import com.vega.media.core.libraryLabel
+import com.vega.media.core.modeLabel
 import com.vega.media.core.nextTrackIndex
 import com.vega.media.core.normalizeFingerprint
 import com.vega.media.core.normalizeSpeed
@@ -369,6 +370,17 @@ class PureLogicTest {
         assertEquals("随机挑选，不会改动任何文件", roamHint("all", null, 14))
         assertEquals("随机挑选，不会改动任何文件", roamHint("all", m, 0))
         assertEquals("随机挑选，不会改动任何文件", roamHint("all", m, null))
+    }
+
+    @Test
+    fun playbackModeLabels() {
+        assertEquals("直连", modeLabel("direct"))
+        assertEquals("转封装", modeLabel("remux", "auto"))
+        assertEquals("转码", modeLabel("transcode", "auto"))
+        assertEquals("转码", modeLabel("transcode", ""))
+        assertEquals("转码 · 720p", modeLabel("transcode", "720"))
+        assertEquals("转码 · 原分辨率", modeLabel("transcode", "source"))
+        assertEquals("直连", modeLabel("direct", "720"))
     }
 
     // ---------------------------------------------------------------- urls & seeds

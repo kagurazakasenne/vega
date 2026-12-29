@@ -78,7 +78,7 @@ import com.vega.media.core.formatEta
 import com.vega.media.core.formatSpeed
 import com.vega.media.core.formatTime
 import com.vega.media.core.percentText
-import com.vega.media.core.speedLabel
+import com.vega.media.core.modeLabel
 import com.vega.media.core.subtitleSourceLabel
 import com.vega.media.player.VideoController
 import com.vega.media.player.VideoUiState
@@ -241,7 +241,7 @@ fun WatchScreen(
                         if (ui.ctxName.isNotBlank()) append(ui.ctxName)
                         if (ui.ready && info != null) {
                             if (isNotEmpty()) append(" · ")
-                            append(speedLabel(info.mode))
+                            append(modeLabel(info.mode, info.height))
                             if (info.hw) append(" · 硬件加速")
                         }
                     }
@@ -431,7 +431,7 @@ private fun PrepareOverlay(ui: VideoUiState, onCancel: () -> Unit) {
         if (running && info != null) {
             Spacer(Modifier.height(6.dp))
             val parts = ArrayList<String>(4)
-            parts.add(speedLabel(info.mode))
+            parts.add(modeLabel(info.mode, info.height))
             if (info.hw) parts.add("硬件加速")
             if (info.speed.isNotBlank()) parts.add(info.speed)
             if (info.etaSeconds > 0) parts.add(formatEta(info.etaSeconds))

@@ -160,6 +160,7 @@ export interface PlayInfo {
   eta_seconds?: number;
   message?: string;
   stream_url: string;
+  height?: string; // transcode target: auto | source | 1080 | 720 | 480 | 360
   hw?: boolean;
 }
 
@@ -188,6 +189,8 @@ export interface CacheStatus {
   hw_device: string;
   hw_backend: string;
   hw_choice: string;
+  play_policy: string; // auto | direct | remux | transcode
+  transcode_height: string; // auto | source | 1080 | 720 | 480 | 360
   gpus: GPUInfo[];
   jobs: PlayInfo[];
 }

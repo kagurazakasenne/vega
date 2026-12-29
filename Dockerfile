@@ -36,7 +36,7 @@ RUN go build -trimpath -ldflags="-s -w" -o /out/vega ./cmd/vega
 # ---------------------------------------------------------------------------
 FROM alpine:3.22
 
-ARG VERSION=1.1.0
+ARG VERSION=1.1.1
 
 LABEL org.opencontainers.image.title="Vega" \
       org.opencontainers.image.description="Indigo folder-first movie, series and audiobook server for fnOS / NAS" \

@@ -31,12 +31,50 @@ import { Spinner } from '../components/Progress';
 
 const SPEED_KEY = 'vega.speed';
 const CUE_KEY = 'vega.cue';
+const PLAN_KEY = 'vega.playPlan';
+const PLAN_OPTIONS = [
+  { key: 'server', label: '自动', desc: '跟随服务器设置（默认智能判断）' },
+  { key: 'direct', label: '直连', desc: '原文件直接播放，不转码不转封装' },
+  { key: 'remux', label: '转封装', desc: '只换容器为 MP4，画面不重新编码' },
+  { key: 'transcode:1080', label: '1080P', desc: '转码为 H.264 / AAC，最高 1080p' },
+  { key: 'transcode:720', label: '720P', desc: '转码为 H.264 / AAC，最高 720p，省流量' },
+  { key: 'transcode:480', label: '480P', desc: '转码为 H.264 / AAC，最高 480p，适合慢网络' },
+];
 const CUE_SIZES = [
   { label: '小', value: 24 },
   { label: '中', value: 30 },
   { label: '大', value: 38 },
   { label: '特大', value: 48 },
 ];
+
+function readPlan(): string {
+  try {
+    const v = localStorage.getItem(PLAN_KEY);
+    if (PLAN_OPTIONS.some((o) => o.key === v)) return v as string;
+  } catch {
+    /* ignore */
+  }
+  return 'server';
+}
+
+function planBody(plan: string): { mode?: string; height?: string } {
+  if (plan === 'server') return {};
+  if (plan.startsWith('transcode:')) return { mode: 'transcode', height: plan.slice('transcode:'.length) };
+  return { mode: plan };
+}
+
+function planQuery(plan: string): string {
+  const b = planBody(plan);
+  const q = new URLSearchParams();
+  if (b.mode) q.set('mode', b.mode);
+  if (b.height) q.set('h', b.height);
+  const s = q.toString();
+  return s ? `?${s}` : '';
+}
+
+function planLabel(plan: string): string {
+  return PLAN_OPTIONS.find((o) => o.key === plan)?.label ?? '自动';
+}
 
 function readSpeed(): number {
   try {
@@ -141,6 +179,9 @@ export default function WatchPage() {
   const [isFull, setIsFull] = useState(false);
   const [speedOpen, setSpeedOpen] = useState(false);
   const [subOpen, setSubOpen] = useState(false);
+  const [plan, setPlan] = useState<string>(readPlan);
+  const [planOpen, setPlanOpen] = useState(false);
+  const [planBusy, setPlanBusy] = useState(false);
   const [activeSubId, setActiveSubId] = useState<number | 'off'>('off');
   const [cueSize, setCueSize] = useState<number>(readCue);
   const [uploading, setUploading] = useState(false);
@@ -250,6 +291,7 @@ export default function WatchPage() {
     setResumeNotice(0);
     setSpeedOpen(false);
     setSubOpen(false);
+    setPlanOpen(false);
     setShowControls(true);
     setNextTrack(null);
     setCtxName('');
@@ -292,7 +334,7 @@ export default function WatchPage() {
           }, 4500);
         }
 
-        let pi = await api<PlayInfo>(`/media/${mediaId}/prepare`, { method: 'POST', body: {} });
+        let pi = await api<PlayInfo>(`/media/${mediaId}/prepare`, { method: 'POST', body: planBody(plan) });
         while (!cancelled && gen === genRef.current) {
           if (pi.status === 'ready') {
             setInfo(pi);
@@ -328,7 +370,7 @@ export default function WatchPage() {
           setInfo(pi);
           await sleep(700);
           if (cancelled) return;
-          pi = await api<PlayInfo>(`/media/${mediaId}/prepare`, { method: 'GET' });
+          pi = await api<PlayInfo>(`/media/${mediaId}/prepare${planQuery(plan)}`, { method: 'GET' });
         }
       } catch (e) {
         if (cancelled) return;
@@ -345,7 +387,7 @@ export default function WatchPage() {
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mediaId, startFresh]);
+  }, [mediaId, startFresh, plan]);
 
   // ---------- playlist context (for "下一集") ----------
 
@@ -466,8 +508,8 @@ export default function WatchPage() {
       const code = v.error?.code;
       let msg = '视频播放失败，请重试';
       if (code === 2) msg = '网络中断，视频加载失败';
-      if (code === 3) msg = '视频解码失败，设备可能不支持该格式';
-      if (code === 4) msg = '视频无法播放，文件可能已损坏或格式不受支持';
+      if (code === 3) msg = '视频解码失败，设备可能不支持该格式；可在右下角切换播放方式（如 720P 转码）';
+      if (code === 4) msg = '视频无法播放，文件可能已损坏或格式不受支持；可在右下角切换播放方式';
       setPlayError(msg);
       setBuffering(false);
       setPlaying(false);
@@ -531,16 +573,16 @@ export default function WatchPage() {
     if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     hideTimerRef.current = window.setTimeout(() => {
       const v = videoRef.current;
-      if (v && !v.paused && !speedOpen && !subOpen) setShowControls(false);
+      if (v && !v.paused && !speedOpen && !subOpen && !planOpen) setShowControls(false);
     }, 3200);
-  }, [speedOpen, subOpen]);
+  }, [speedOpen, subOpen, planOpen]);
 
   useEffect(() => {
     bump();
     return () => {
       if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     };
-  }, [bump, playing, ended, speedOpen, subOpen]);
+  }, [bump, playing, ended, speedOpen, subOpen, planOpen]);
 
   // ---------- actions ----------
 
@@ -651,7 +693,7 @@ export default function WatchPage() {
     setBuffering(true);
     void (async () => {
       try {
-        let pi = await api<PlayInfo>(`/media/${myId}/prepare`, { method: 'POST', body: {} });
+        let pi = await api<PlayInfo>(`/media/${myId}/prepare`, { method: 'POST', body: planBody(plan) });
         while (gen === genRef.current) {
           if (pi.status === 'ready') {
             setInfo(pi);
@@ -678,14 +720,46 @@ export default function WatchPage() {
           setInfo(pi);
           await sleep(700);
           if (gen !== genRef.current) return;
-          pi = await api<PlayInfo>(`/media/${myId}/prepare`, { method: 'GET' });
+          pi = await api<PlayInfo>(`/media/${myId}/prepare${planQuery(plan)}`, { method: 'GET' });
         }
       } catch (e) {
         setPlayError(e instanceof ApiError ? e.message : '视频准备失败，请重试');
         setBuffering(false);
       }
     })();
-  }, [detail]);
+  }, [detail, plan]);
+
+  // Switch playback mode / quality mid-playback: persist the current position
+  // first so the new prepare resumes from the same spot.
+  const applyPlan = useCallback(
+    async (next: string) => {
+      setPlanOpen(false);
+      if (next === plan || planBusy) return;
+      const ld = loadedRef.current;
+      const v = videoRef.current;
+      if (ld && appliedRef.current && startedRef.current && !endedRef.current && v) {
+        const rawDur = isFinite(v.duration) && v.duration > 0 ? v.duration * 1000 : ld.durationMs || 0;
+        const dur = Math.round(rawDur);
+        let pos = Math.round((isFinite(v.currentTime) ? v.currentTime : 0) * 1000);
+        if (dur > 0) pos = Math.min(pos, dur);
+        pos = Math.max(0, pos);
+        setPlanBusy(true);
+        try {
+          await api<void>(`/media/${ld.id}/progress`, { method: 'PUT', body: { position_ms: pos, duration_ms: dur, completed: false } });
+        } catch {
+          /* the regular save path retries */
+        }
+        setPlanBusy(false);
+      }
+      try {
+        localStorage.setItem(PLAN_KEY, next);
+      } catch {
+        /* ignore */
+      }
+      setPlan(next);
+    },
+    [plan, planBusy],
+  );
 
   const replay = useCallback(() => {
     const v = videoRef.current;
@@ -908,9 +982,10 @@ export default function WatchPage() {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.tagName === 'BUTTON' || t.isContentEditable)) return;
       if (e.key === 'Escape') {
-        if (speedOpen || subOpen) {
+        if (speedOpen || subOpen || planOpen) {
           setSpeedOpen(false);
           setSubOpen(false);
+          setPlanOpen(false);
         }
         return;
       }
@@ -944,7 +1019,7 @@ export default function WatchPage() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [togglePlay, seekTo, toggleFull, toggleMute, speedOpen, subOpen]);
+  }, [togglePlay, seekTo, toggleFull, toggleMute, speedOpen, subOpen, planOpen]);
 
   if (!Number.isFinite(mediaId) || mediaId <= 0) return <Navigate to="/" replace />;
 
@@ -953,7 +1028,7 @@ export default function WatchPage() {
   const prep = info && (info.status === 'queued' || info.status === 'running');
   const prepPct = info ? Math.max(0, Math.min(100, info.progress || 0)) : 0;
   const showCenterPlay = ready && !playing && !ended && !playError && !buffering && !prep;
-  const controlsCls = showControls || !playing || ended || speedOpen || subOpen ? '' : 'is-hidden';
+  const controlsCls = showControls || !playing || ended || speedOpen || subOpen || planOpen ? '' : 'is-hidden';
 
   return (
     <div
@@ -970,9 +1045,10 @@ export default function WatchPage() {
           playsInline
           preload="auto"
           onClick={() => {
-            if (speedOpen || subOpen) {
+            if (speedOpen || subOpen || planOpen) {
               setSpeedOpen(false);
               setSubOpen(false);
+              setPlanOpen(false);
               return;
             }
             if (ready && !ended) togglePlay();
@@ -982,12 +1058,13 @@ export default function WatchPage() {
           <track ref={trackRef} kind="subtitles" label="字幕" srcLang="zh" />
         </video>
 
-        {(speedOpen || subOpen) && (
+        {(speedOpen || subOpen || planOpen) && (
           <div
             className="watch-pop-backdrop"
             onClick={() => {
               setSpeedOpen(false);
               setSubOpen(false);
+              setPlanOpen(false);
             }}
           />
         )}
@@ -1012,9 +1089,12 @@ export default function WatchPage() {
                 <RotateCcw size={13} /> 已从 {formatTime(resumeNotice)} 继续播放
               </span>
             )}
-            {ready && info && info.mode !== 'direct' && (
+            {ready && info && (
               <span className="watch-chip">
                 <Gauge size={13} /> {speedLabel(info.mode)}
+                {info.mode === 'transcode' && info.height && info.height !== 'auto'
+                  ? ` · ${info.height === 'source' ? '原分辨率' : `${info.height}p`}`
+                  : ''}
                 {info.hw ? ' · 硬件加速' : ''}
               </span>
             )}
@@ -1155,10 +1235,24 @@ export default function WatchPage() {
             <div className="watch-ctl-right">
               <button
                 type="button"
+                className={`watch-plan-btn ${planOpen ? 'is-active' : ''}`}
+                onClick={() => {
+                  setPlanOpen((v) => !v);
+                  setSpeedOpen(false);
+                  setSubOpen(false);
+                }}
+                aria-label="播放方式与清晰度"
+                title="播放方式与清晰度"
+              >
+                {planBusy ? <Spinner size={14} /> : planLabel(plan)}
+              </button>
+              <button
+                type="button"
                 className={`watch-pill-btn ${speedOpen ? 'is-active' : ''}`}
                 onClick={() => {
                   setSpeedOpen((v) => !v);
                   setSubOpen(false);
+                  setPlanOpen(false);
                 }}
                 aria-label="播放速度"
               >
@@ -1170,6 +1264,7 @@ export default function WatchPage() {
                 onClick={() => {
                   setSubOpen((v) => !v);
                   setSpeedOpen(false);
+                  setPlanOpen(false);
                 }}
                 aria-label="字幕"
                 title="字幕"
@@ -1184,6 +1279,37 @@ export default function WatchPage() {
               </button>
             </div>
           </div>
+
+          {planOpen && (
+            <div className="watch-pop watch-pop-plan" role="dialog" aria-label="播放方式与清晰度">
+              <div className="watch-pop-head">
+                <strong>播放方式与清晰度</strong>
+                {planBusy && <Spinner size={14} />}
+                <button type="button" className="icon-btn" onClick={() => setPlanOpen(false)} aria-label="关闭">
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="sub-list">
+                {PLAN_OPTIONS.map((o) => {
+                  const active = plan === o.key;
+                  return (
+                    <div key={o.key} className={`sub-item-row ${active ? 'is-active' : ''}`}>
+                      <button type="button" className="sub-item" onClick={() => void applyPlan(o.key)}>
+                        <span className="sub-radio">{active ? <Check size={13} /> : null}</span>
+                        <span className="sub-name">
+                          {o.label}
+                          <small>{o.desc}</small>
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              <small className="watch-pop-note">
+                「自动」跟随服务器设置；切换后从当前位置继续播放，选择会被记住。直连不支持的格式可换回自动或选分辨率转码。
+              </small>
+            </div>
+          )}
 
           {speedOpen && (
             <div className="watch-pop watch-pop-speed" role="dialog" aria-label="播放速度">

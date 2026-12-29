@@ -68,6 +68,14 @@ def ffprobe_codecs(path):
     return [s.get("codec_name", "") for s in data.get("streams", [])]
 
 
+def ffprobe_video_size(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                        "-print_format", "json", str(path)], capture_output=True, text=True)
+    data = json.loads(r.stdout or "{}")
+    st = (data.get("streams") or [{}])[0]
+    return st.get("width", 0), st.get("height", 0)
+
+
 def make_media(root: Path):
     movies = root / "movies"
     series = root / "series"
@@ -117,7 +125,11 @@ def make_media(root: Path):
     # ---- movies ----
     h264_mp4(movies / "Inception.2010.mp4")
     (movies / "Inception.2010.srt").write_text(srt_body, encoding="utf-8")
-    h264_mkv(movies / "Interstellar.2014.mkv")
+    # 720p source so resolution overrides (480p / source) can be verified.
+    ff("-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=10:duration=6",
+       "-f", "lavfi", "-i", "sine=frequency=440:duration=6",
+       "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k", "-shortest",
+       str(movies / "Interstellar.2014.mkv"))
     mpeg2_mkv(movies / "Blade.Runner.2049.mkv")
     ff(*v_src, "-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "48", "-deadline", "realtime", "-cpu-used", "8",
        "-c:a", "libopus", "-b:a", "32k", "-shortest", str(movies / "Aurora.webm"))
@@ -276,11 +288,11 @@ def wait_scan(c: Client, timeout=180):
     raise RuntimeError(f"scan timeout: {last}")
 
 
-def wait_prepare(c: Client, media_id, timeout=120):
+def wait_prepare(c: Client, media_id, query="", timeout=120):
     deadline = time.time() + timeout
     last = None
     while time.time() < deadline:
-        st, data, _, _ = c.json("GET", f"/api/media/{media_id}/prepare")
+        st, data, _, _ = c.json("GET", f"/api/media/{media_id}/prepare{query}")
         last = data
         if st == 200 and data and data.get("status") in ("ready", "error"):
             return data
@@ -616,6 +628,85 @@ def run_tests(proc, data_dir, media_root):
         check("audio transcode output mp3", "mp3" in ffprobe_codecs(outs[0]), ffprobe_codecs(outs[0]))
     st, h, body = c.req("GET", f"/api/media/{b4['id']}/stream")
     check("audio transcode stream", st == 200 and h.get("Content-Type") == "audio/mpeg", f"{st} {h.get('Content-Type')}")
+
+    section("playback plan: policy, resolution & per-play overrides")
+    st, cs, _, _ = c.json("GET", "/api/cache/status")
+    check("default playback policy is smart", cs["play_policy"] == "auto" and cs["transcode_height"] == "auto", cs)
+    plan_set = {
+        "hot_enabled": cs["hot_enabled"],
+        "hot_limit_mb": max(64, round(cs["hot_limit_bytes"] / 1048576)),
+        "transcode_limit_mb": max(512, round(cs["transcode_limit_bytes"] / 1048576)),
+        "hw_accel": cs["hw_accel"],
+        "hw_device": cs["hw_choice"],
+    }
+    st, data, _, _ = c.json("PUT", "/api/settings/cache", {**plan_set, "play_policy": "warp"})
+    check("unknown play policy rejected", st == 400, f"{st} {data}")
+    st, data, _, _ = c.json("PUT", "/api/settings/cache", {**plan_set, "transcode_height": "999"})
+    check("unknown transcode height rejected", st == 400, f"{st} {data}")
+    st, data, _, _ = c.json("POST", f"/api/media/{inc['id']}/prepare", {"mode": "warp"})
+    check("invalid prepare override mode rejected", st == 400, f"{st} {data}")
+    st, data, _, _ = c.json("POST", f"/api/media/{inc['id']}/prepare", {"mode": "transcode", "height": "999"})
+    check("invalid prepare override height rejected", st == 400, f"{st} {data}")
+
+    # force direct play: even a file the smart logic would transcode is served as-is
+    st, cs, _, _ = c.json("PUT", "/api/settings/cache", {**plan_set, "play_policy": "direct", "transcode_height": "auto"})
+    check("save play policy direct", st == 200 and cs["play_policy"] == "direct" and cs["transcode_height"] == "auto", f"{st} {cs}")
+    st, data, _, _ = c.json("POST", f"/api/media/{blade['id']}/prepare", {})
+    check("direct policy serves original file", st == 200 and data["mode"] == "direct" and data["status"] == "ready" and "mode=direct" in data["stream_url"], f"{st} {data}")
+    st, h, body = c.req("GET", data["stream_url"], headers={"Range": "bytes=0-99"})
+    check("direct policy stream is original bytes", st == 206 and len(body) == 100, f"{st} {len(body)}")
+
+    # force remux on a file the smart logic would play directly
+    st, cs, _, _ = c.json("PUT", "/api/settings/cache", {**plan_set, "play_policy": "remux", "transcode_height": "auto"})
+    check("save play policy remux", st == 200 and cs["play_policy"] == "remux", f"{st} {cs}")
+    st, data, _, _ = c.json("POST", f"/api/media/{inc['id']}/prepare", {})
+    check("remux policy remuxes direct mp4", st == 200 and data["mode"] == "remux" and data["status"] in ("queued", "running", "ready"), f"{st} {data}")
+    info = wait_prepare(c, inc["id"], "?mode=remux")
+    check("forced remux ready", info["status"] == "ready" and info["mode"] == "remux", info)
+    outs = list((data_dir / "transcodes").glob(f"{inc['id']}-*-remux-auto.mp4"))
+    check("forced remux cache file", len(outs) == 1, outs)
+
+    # force transcode at 480p: 720p source is downscaled and cached separately
+    st, cs, _, _ = c.json("PUT", "/api/settings/cache", {**plan_set, "play_policy": "transcode", "transcode_height": "480"})
+    check("save transcode 480p", st == 200 and cs["play_policy"] == "transcode" and cs["transcode_height"] == "480", f"{st} {cs}")
+    st, data, _, _ = c.json("POST", f"/api/media/{inter['id']}/prepare", {})
+    check("transcode policy starts 480p job", st == 200 and data["mode"] == "transcode" and data.get("height") == "480", f"{st} {data}")
+    info = wait_prepare(c, inter["id"], "?mode=transcode&h=480")
+    check("480p transcode ready", info["status"] == "ready" and info["mode"] == "transcode" and info.get("height") == "480", info)
+    outs = list((data_dir / "transcodes").glob(f"{inter['id']}-*-transcode-480.mp4"))
+    check("480p cache file exists", len(outs) == 1, outs)
+    if outs:
+        w, h = ffprobe_video_size(outs[0])
+        check("480p output downscaled", h == 480 and w == 854, f"{w}x{h}")
+    st, h, body = c.req("GET", info["stream_url"], headers={"Range": "bytes=0-1023"})
+    check("480p stream from variant url", st == 206 and h.get("Content-Type") == "video/mp4" and len(body) == 1024, f"{st} {h.get('Content-Type')} {len(body)}")
+
+    # per-play override on top of the server policy: keep source resolution
+    st, data, _, _ = c.json("POST", f"/api/media/{inter['id']}/prepare", {"mode": "auto", "height": "source"})
+    check("per-play source height override", st == 200 and data["mode"] == "transcode" and data.get("height") == "source", f"{st} {data}")
+    info = wait_prepare(c, inter["id"], "?mode=transcode&h=source")
+    check("source-height transcode ready", info["status"] == "ready" and info.get("height") == "source", info)
+    outs = list((data_dir / "transcodes").glob(f"{inter['id']}-*-transcode-source.mp4"))
+    check("source-height cache file", len(outs) == 1, outs)
+    if outs:
+        w, h = ffprobe_video_size(outs[0])
+        check("source height keeps 720p", h == 720 and w == 1280, f"{w}x{h}")
+
+    # back to smart: per-play overrides still work and do not disturb smart results
+    st, cs, _, _ = c.json("PUT", "/api/settings/cache", {**plan_set, "play_policy": "auto", "transcode_height": "auto"})
+    check("restore smart policy", st == 200 and cs["play_policy"] == "auto" and cs["transcode_height"] == "auto", cs)
+    st, data, _, _ = c.json("POST", f"/api/media/{blade['id']}/prepare", {"mode": "direct"})
+    check("per-play direct override", st == 200 and data["mode"] == "direct" and data["status"] == "ready" and "mode=direct" in data["stream_url"], f"{st} {data}")
+    st, data, _, _ = c.json("POST", f"/api/media/{inc['id']}/prepare", {"mode": "transcode", "height": "360"})
+    check("per-play 360p override on direct file", st == 200 and data["mode"] == "transcode" and data.get("height") == "360", f"{st} {data}")
+    info = wait_prepare(c, inc["id"], "?mode=transcode&h=360")
+    check("per-play 360p ready", info["status"] == "ready" and info.get("height") == "360", info)
+    st, data, _, _ = c.json("GET", f"/api/media/{inc['id']}/prepare")
+    check("smart prepare unaffected by override", st == 200 and data["mode"] == "direct" and data["status"] == "ready", f"{st} {data}")
+    st, _, _ = c.req("GET", f"/api/media/{inc['id']}/stream?mode=warp")
+    check("bad stream mode rejected", st == 400, st)
+    st, _, _ = c.req("GET", f"/api/media/{inc['id']}/stream?mode=transcode&h=999")
+    check("bad stream height rejected", st == 400, st)
 
     section("progress: movies")
     st, data, _, _ = c.json("PUT", f"/api/media/{inc['id']}/progress", {"position_ms": 4000, "duration_ms": 6000, "completed": False})

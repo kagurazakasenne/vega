@@ -41,10 +41,11 @@ Vega 反过来做：**你的文件夹是什么样，它就展示什么样。**
 - **首页按库分组 + 漫游**：`继续观看 · 电影`、`继续观看 · 剧集`、`继续收听 · 有声书` 三组分开显示；不知道看什么时点「漫游」，从三个库里随机挑一个，可限定范围、可「换一个」。
 - **进度永不丢失**：每 5 秒自动保存，暂停立即保存，关页 / 切后台 / 手机锁屏用 `keepalive` 兜底，失败自动重试；每集进度 + 列表断点都记，换设备接着来。
 - **对机械盘零打扰**：启动不扫描、待机不扫描，浏览和封面只读固态盘；首次播放的音频自动进固态热缓存。
-- **4K HDR 原盘也能看**：能直连就直连，只差封装就无损换壳，其余才转码；4K HDR 软转自动做 HDR → BT.709 色调映射，颜色不发灰。
+- **4K HDR 原盘也能看**：默认智能判断 —— 能直连就直连，只差封装就无损换壳，其余才转码；4K HDR 软转自动做 HDR → BT.709 色调映射，颜色不发灰。
+- **播放方式与转码分辨率可选**：在智能判断之外，可把服务端固定为「直连 / 仅转封装 / 强制转码」，转码分辨率可选 1080p / 720p / 480p / 360p / 原分辨率（不放大）；播放页右下角还能临时切换，从当前位置续播并记住选择。
 - **核显 / 独显你来选**：设置里直接选「核显」或「独显」，标注型号与后端（VAAPI / NVENC），重启后保持。
 - **字幕与倍速**：外挂 / 内嵌 / 上传字幕统一转 WebVTT，可调字号并记住选择；1×–2× 五档倍速。
-- **苹果式界面**：靛蓝 + 暖金，亮 / 暗色切换并记忆；桌面侧边栏、手机底部标签栏。
+- **苹果式界面**：靛蓝 + 暖金，「设置 → 账号与安全 → 外观」可切浅色 / 深色 / 跟随系统并记忆；桌面侧边栏、手机底部标签栏。
 - **多账号与安全**：管理员 / 成员角色，Argon2id 密码哈希，HttpOnly + SameSite Cookie，CSRF 防护，HTTPS 自签证书。
 - **原生 Android App**：手机 / 平板自适应，支持 Android 10 及以上，有声书后台播放，同一账号进度互通。
 
@@ -52,20 +53,21 @@ Vega 反过来做：**你的文件夹是什么样，它就展示什么样。**
 
 ## 下载
 
-到 [Releases](https://github.com/kagurazakasenne/vega/releases/latest) 下载 `v1.1.0` 的预构建文件：
+到 [Releases](https://github.com/kagurazakasenne/vega/releases/latest) 下载 `v1.1.1` 的预构建文件：
 
 | 文件 | 说明 |
 | --- | --- |
-| [`vega-1.1.0-amd64.tar.gz`](https://github.com/kagurazakasenne/vega/releases/download/v1.1.0/vega-1.1.0-amd64.tar.gz) | 离线 Docker 镜像（61.9 MB），`docker load -i` 后得到 `vega:1.1.0` |
-| [`vega-1.1.0-android.apk`](https://github.com/kagurazakasenne/vega/releases/download/v1.1.0/vega-1.1.0-android.apk) | Android 客户端（4.8 MB），Android 10 及以上 |
-| [`Vega-Manual-zh.pdf`](https://github.com/kagurazakasenne/vega/releases/download/v1.1.0/Vega-Manual-zh.pdf) | 13 页图文使用说明 |
+| [`vega-1.1.1-amd64.tar.gz`](https://github.com/kagurazakasenne/vega/releases/download/v1.1.1/vega-1.1.1-amd64.tar.gz) | 离线 Docker 镜像（61.9 MB），`docker load -i` 后得到 `vega:1.1.1` |
+| [`vega-1.1.1-android.apk`](https://github.com/kagurazakasenne/vega/releases/download/v1.1.1/vega-1.1.1-android.apk) | Android 客户端（4.8 MB），Android 10 及以上 |
+| [`Vega-Manual-zh.pdf`](https://github.com/kagurazakasenne/vega/releases/download/v1.1.1/Vega-Manual-zh.pdf) | 13 页图文使用说明（5.2 MB） |
 
 <details>
 <summary>SHA-256 校验值</summary>
 
 ```
-6d3d738670aa6e92e05760afd97b82d1baad056e84655ab4b565dcd1731f3798  vega-1.1.0-amd64.tar.gz
-510758f7955600aa32045fbfba7879fad912d36b22f3f1759e04de1b6042c87f  vega-1.1.0-android.apk
+cc1cc43101572515473d27c3a8ddb0bf4a1c3065b9de13b20c0a0c3312c96496  vega-1.1.1-amd64.tar.gz
+f4df79f77dc1682b918abee90c80ad9adf99c0d9a53aa68d8de4a1ea3020af70  vega-1.1.1-android.apk
+1358d9d76849ed8f3891257a48ca95a90ec631e7203f65c61408aa5435c92456  Vega-Manual-zh.pdf
 ```
 
 </details>
@@ -78,7 +80,7 @@ Vega 反过来做：**你的文件夹是什么样，它就展示什么样。**
 | --- | --- |
 | ![home](docs/screenshots/02-home.png) | ![roam](docs/screenshots/15-roam.png) |
 
-| 电影库（含 4K HDR 原盘） | 设置 · 硬件加速（核显 / 独显选择） |
+| 电影库（含 4K HDR 原盘） | 设置 · 播放与缓存（硬件加速 + 播放方式 / 分辨率） |
 | --- | --- |
 | ![movies](docs/screenshots/03-movies-4k.png) | ![gpu](docs/screenshots/07-settings-playback-gpu.png) |
 
@@ -94,9 +96,13 @@ Vega 反过来做：**你的文件夹是什么样，它就展示什么样。**
 | --- | --- |
 | ![pgs](docs/screenshots/13-4k-subtitles-pgs.png) | ![embedded](docs/screenshots/14-4k-subtitles-embedded.png) |
 
-| 首页（暗色） | 手机浏览器 |
+| 播放页 · 切换播放方式与清晰度 | 首页（暗色） |
 | --- | --- |
-| ![dark](docs/screenshots/09-home-dark.png) | ![mobile](docs/screenshots/10-mobile-home.png) |
+| ![plan](docs/screenshots/16-watch-plan.png) | ![dark](docs/screenshots/09-home-dark.png) |
+
+| 手机浏览器 | 首页（分库继续观看 + 漫游） |
+| --- | --- |
+| ![mobile](docs/screenshots/10-mobile-home.png) | ![roam](docs/screenshots/15-roam.png) |
 
 ---
 
@@ -105,7 +111,7 @@ Vega 反过来做：**你的文件夹是什么样，它就展示什么样。**
 ### 方式一：用预构建镜像（推荐）
 
 ```bash
-docker load -i vega-1.1.0-amd64.tar.gz     # 导入镜像 vega:1.1.0
+docker load -i vega-1.1.1-amd64.tar.gz     # 导入镜像 vega:1.1.1
 mkdir -p vega/data
 # 编辑 docker-compose.yml 里的媒体目录路径，然后：
 docker compose up -d
@@ -114,7 +120,7 @@ docker compose up -d
 ### 方式二：自己构建
 
 ```bash
-docker build -t vega:1.1.0 .
+docker build -t vega:1.1.1 .
 ```
 
 国内网络可在构建时指定镜像源：
@@ -123,12 +129,12 @@ docker build -t vega:1.1.0 .
 docker build \
   --build-arg NPM_REGISTRY=https://registry.npmmirror.com \
   --build-arg GOPROXY=https://goproxy.cn,direct \
-  -t vega:1.1.0 .
+  -t vega:1.1.1 .
 ```
 
 ### 在飞牛 fnOS 上
 
-1. 打开「文件管理 → Docker → 镜像 → 导入」，选择 `vega-1.1.0-amd64.tar.gz`（或把 `docker-compose.yml` 与 `data/` 放到同一目录后用「Compose」项目启动）。
+1. 打开「文件管理 → Docker → 镜像 → 导入」，选择 `vega-1.1.1-amd64.tar.gz`（或把 `docker-compose.yml` 与 `data/` 放到同一目录后用「Compose」项目启动）。
 2. 按需修改挂载路径：`./data:/data`（**必须放在固态盘**）、`/vol1/1000/影视/电影:/media/movies:ro` 等。
 3. 启动后浏览器访问 `http://NAS_IP:8686`，首次打开会引导创建管理员账号（密码至少 10 位）。
 4. 进入「设置 → 资源库」，确认三个库的目录 → 点击「保存并扫描」。
@@ -146,11 +152,11 @@ docker build \
 - **适配手机与平板**：手机用底部标签栏 + 单列卡片；平板（宽度 ≥ 600dp）自动换成左侧导航栏 + 自适应网格；横竖屏都可用。
 - **Android 10 及以上**（minSdk 29，targetSdk 35）。
 - **连接方式**：填 NAS 地址，端口默认 `8443`（HTTPS）。首次连接弹出「首次连接，请核对指纹」，把 SHA-256 与网页版「设置 → 安全与连接」核对一致后信任；不用在系统里装证书，也**不允许明文 HTTP**。
-- **功能与网页端对齐**：首页分库「继续观看 / 继续收听」、漫游、电影 / 剧集 / 有声书浏览与播放、ExoPlayer 播放（直连 / 转封装 / 转码由服务端决定）、字幕（内嵌 / 外挂 / 上传）、倍速、自动续播与「下一集」、扫描、成员管理、缓存与硬件状态、修改密码、深浅色主题。
+- **功能与网页端对齐**：首页分库「继续观看 / 继续收听」、漫游、电影 / 剧集 / 有声书浏览与播放、ExoPlayer 播放（直连 / 转封装 / 转码由服务端设置决定，与网页端共用同一套播放计划）、字幕（内嵌 / 外挂 / 上传）、倍速、自动续播与「下一集」、扫描、成员管理、缓存与硬件状态、修改密码、深浅色主题。
 - **有声书后台播放**：通过 `MediaSessionService` 接入系统媒体控制中心，锁屏、通知栏、耳机按键都能控制，退到后台继续播，进度照常保存。
 - **安全存储**：登录 Cookie 保存在 Android Keystore（AES-256-GCM）加密存储中，退出登录或更换服务器立即清除；网络配置禁用明文流量。
 
-**安装：** 下载 `vega-1.1.0-android.apk` → 传到手机点开 → 允许「安装未知来源应用」→ 填写 NAS 地址并登录。
+**安装：** 下载 `vega-1.1.1-android.apk` → 传到手机点开 → 允许「安装未知来源应用」→ 填写 NAS 地址并登录。
 
 **自行构建：**
 
@@ -160,7 +166,7 @@ cp android/keystore/keystore.example.properties android/keystore/keystore.proper
 # 编辑其中的 storeFile / storePassword / keyAlias / keyPassword，指向你自己的 keystore
 cd android
 ./gradlew :app:assembleRelease      # 产物：app/build/outputs/apk/release/app-release.apk
-./gradlew :app:testDebugUnitTest    # 31 项纯逻辑单元测试
+./gradlew :app:testDebugUnitTest    # 32 项纯逻辑单元测试
 ```
 
 > 仓库**不包含**签名 keystore 与口令。没有 keystore 时请用 `./gradlew :app:assembleDebug` 构建调试包。
@@ -217,6 +223,22 @@ cd android
 - 失败自动回退：**硬件失败 → 软件**；**HDR 色调映射失败（ffmpeg 缺 zscale）→ 普通软件转码**。
 - 转码进程被系统 OOM 杀掉时，会明确提示"内存不足，请把 mem_limit 提高到 1g 以上"。
 - 音频：MP3 / FLAC / M4A / M4B / WAV 直连；OGG、WMA、APE、Opus 等转 MP3 160k 并缓存。
+
+### 播放方式与转码分辨率（默认智能判断，可手动固定）
+
+默认的「智能判断」会按浏览器能力自动选最省力的方式；在此基础上，可以在「设置 → 播放与缓存 → 播放方式与转码分辨率」里把服务端固定成某种方式，并指定转码分辨率（保存在数据库里，重启容器后保持）：
+
+| 播放方式 | 值 | 行为 |
+| --- | --- | --- |
+| 智能判断（默认） | `auto` | 能直连就直连；只差封装就无损转封装；其余才转码（最高 1080p） |
+| 直接播放（直连） | `direct` | 原文件直接发送，不转码、不转封装；HEVC / MKV 等浏览器不支持的格式可能无法播放 |
+| 仅转封装 | `remux` | 只把容器换成 MP4、画面不重新编码，适合 H.264 的 MKV / TS；有声书仍按智能判断 |
+| 强制转码 | `transcode` | 所有视频一律转成 H.264 + AAC，并按所选分辨率输出；最兼容，首次播放需等待转码 |
+
+- **转码分辨率**：`auto` 智能（片源高于 1080p 才缩到 1080p）/ `1080` / `720` / `480` / `360` / `source` 原分辨率。固定分辨率**不会放大**低于该分辨率的片源；只有「强制转码」时生效，智能判断按智能规则，直连与转封装不缩放。
+- **播放页临时切换**：控制条右下角「自动 / 直连 / 转封装 / 1080P / 720P / 480P」，只影响本机本次播放（记住选择）；切换前先保存当前位置，再按新方案从原位置续播；「自动」跟随服务端设置。页面顶部会标注当前方案（如「转码 · 480p · 硬件加速」）。
+- **缓存按方案区分**：不同播放方式 / 分辨率的结果各自缓存（如 `…-transcode-480.mp4`、`…-remux-auto.mp4`），互不覆盖；默认智能方案沿用 `…-transcode.mp4` 文件名。
+- **接口**：`POST /api/media/{id}/prepare` 可选请求体 `{"mode":"auto|direct|remux|transcode","height":"auto|source|1080|720|480|360"}`（省略或 `auto` 跟随服务端）；`GET /api/media/{id}/prepare?mode=&h=`；流地址 `GET /api/media/{id}/stream?mode=transcode&h=480`，不带参数时按服务端当前设置解析（兼容旧链接）；非法参数返回 `400`。
 
 ### 实测（真实 2160p 原盘切片，8 vCPU 虚拟机，无 GPU）
 
@@ -312,7 +334,7 @@ cd android
 | `TRUST_PROXY` | `false` | 是否信任反向代理的 `X-Forwarded-*` |
 | `ARGON_MEMORY_MIB` / `ARGON_TIME` / `ARGON_THREADS` | `64` / `3` / `4` | Argon2id 参数 |
 | `GOMEMLIMIT` | `192MiB` | Go 运行时内存软上限 |
-| `VEGA_VERSION` | `1.1.0` | 版本号（镜像构建时写入） |
+| `VEGA_VERSION` | `1.1.1` | 版本号（镜像构建时写入） |
 | `TZ` | `Asia/Shanghai` | 时区 |
 
 ---
@@ -349,12 +371,12 @@ cd android
 
 | 套件 | 覆盖内容 | 结果 |
 | --- | --- | --- |
-| `scripts/e2e.py` | 207 项 API / 集成断言：TLS 与 HSTS、初始化与登录、CSRF、限流、根目录校验、手动扫描与 ID 稳定、浏览与封面、三个库的播放列表、外挂 / 内嵌 / 上传字幕、直连 / 转封装 / 转码 / 音频流（ffprobe 校验输出）、热缓存、电影与列表进度、已播完列表移出继续、**首页按库分组、漫游随机与范围过滤**、多用户隔离、改密、缓存与 GPU 设置、重启持久化、不自动扫描 | **207 / 207 通过** |
-| 浏览器功能测试（Playwright） | 登录、有声书续播、倍速记忆、关页兜底保存、下一集、拖动、停止、视频播放 / 快捷键 / 进度、内嵌字幕开关与字号、离开保存、GPU 选择持久化、热缓存开关、非法目录拒绝、**分库继续模块与漫游弹窗**、亮暗主题、移动端无横向溢出、登出失效 | **52 / 52 通过** |
+| `scripts/e2e.py` | 236 项 API / 集成断言：TLS 与 HSTS、初始化与登录、CSRF、限流、根目录校验、手动扫描与 ID 稳定、浏览与封面、三个库的播放列表、外挂 / 内嵌 / 上传字幕、直连 / 转封装 / 转码 / 音频流（ffprobe 校验输出）、热缓存、电影与列表进度、已播完列表移出继续、**首页按库分组、漫游随机与范围过滤**、**播放方式策略（直连 / 转封装 / 强制转码）与转码分辨率（ffprobe 校验 854×480 / 原分辨率不放大）、请求级临时覆盖、非法参数 400**、多用户隔离、改密、缓存与 GPU 设置、重启持久化、不自动扫描 | **236 / 236 通过** |
+| 浏览器功能测试（Playwright） | 登录、有声书续播、倍速记忆、关页兜底保存、下一集、拖动、停止、视频播放 / 快捷键 / 进度、内嵌字幕开关与字号、离开保存、GPU 选择持久化、热缓存开关、非法目录拒绝、**分库继续模块与漫游弹窗**、**设置页播放方式 / 分辨率保存与回显、播放页方案弹层切换与记忆**、主题切换（设置页外观）、移动端无横向溢出、登出失效 | **59 / 59 通过** |
 | 4K HDR 浏览器测试（Playwright） | 2160p HEVC 10-bit HDR + DTS-HD MA / EAC3 的探测、转码准备界面（进度 / 速度 / ETA）、缓存命中秒开、1080p 输出、拖动、暂停保存、PGS 不可用提示、30 条内嵌字幕选择、简体自动加载 | **14 / 14 通过** |
-| Android 单元测试（JUnit） | 地址解析、证书指纹格式化与比较、时间 / 时长 / 字节 / 速度格式化、倍速归一化、续播位置、自动保存策略、拖动上限、进度比例、下一集 / 上一集逻辑、默认字幕选择、漫游文案、URL 拼接、种子哈希 | **31 / 31 通过** |
+| Android 单元测试（JUnit） | 地址解析、证书指纹格式化与比较、时间 / 时长 / 字节 / 速度格式化、倍速归一化、续播位置、自动保存策略、拖动上限、进度比例、下一集 / 上一集逻辑、默认字幕选择、漫游文案、URL 拼接、种子哈希、播放方式文案（含转码分辨率） | **32 / 32 通过** |
 | Android 构建检查 | `assembleRelease`（R8 + 资源压缩 + 签名）、`lintDebug` | 构建成功；Lint 0 error（30 条 warning 为依赖版本 / KTX 建议类） |
-| 容器冒烟测试 | `docker build` → 启动 → 健康检查（`version: 1.1.0`）→ 权限降级（tini + vega 用户）→ 容器内 4K HDR 色调映射转码（输出 `bt709`、1920×1080、SAR 1:1） | 通过 |
+| 容器冒烟测试 | `docker build` → 启动 → 健康检查（`version: 1.1.1`）→ 权限降级（tini + vega 用户）→ 容器内 4K HDR 色调映射转码（输出 `bt709`、1920×1080、SAR 1:1） | 通过 |
 
 > Android 客户端在没有硬件虚拟化（KVM）的构建机上完成了编译、单元测试、Lint 与签名校验，未做模拟器 / 真机界面回归；界面采用 Compose 自适应布局，逻辑与网页端共用同一套接口。
 
@@ -366,9 +388,9 @@ cd android
 - **图形字幕**（PGS / VobSub）无法在网页与 App 中显示，只支持文本类字幕（SRT / VTT / ASS / SSA / 内嵌 subrip 等）。
 - **4K HDR 软件转码较慢**（实测 ≈0.8× 实时），首次播放需要等待并占用约 0.7 GB 内存；建议映射核显，并保持 `mem_limit ≥ 1g`。
 - **硬件路径暂不做色调映射**：VAAPI / NVENC 直接输出 8-bit H.264（不转 BT.709），HDR 片源建议在软件转码下观看以获得准确色彩。
-- 音频转码统一输出 MP3 160 kbps 立体声；视频转码统一输出 H.264 + AAC 192 kbps 立体声、最高 1080p。
+- 音频转码统一输出 MP3 160 kbps 立体声；视频转码统一输出 H.264 + AAC 192 kbps 立体声，默认最高 1080p，也可在设置里选 720p / 480p / 360p / 原分辨率（不放大）。
 - 单机单进程架构，转码队列串行（1 个任务），更适合家庭 1–3 人同时使用。
-- Android App 需 Android 10（API 29）及以上；显卡选择等高级设置仍在网页版调整。
+- Android App 需 Android 10（API 29）及以上；显卡选择、播放方式与转码分辨率等设置仍在网页版调整，App 跟随服务端设置并在播放页标注当前方案（如「转码 · 720p」）。
 
 ---
 

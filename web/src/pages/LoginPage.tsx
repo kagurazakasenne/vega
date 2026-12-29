@@ -1,14 +1,12 @@
 import { useState, type FormEvent } from 'react';
-import { AlertCircle, Eye, EyeOff, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { useTheme } from '../context/ThemeContext';
 import { ApiError } from '../api';
 import { LogoMark } from '../components/Logo';
 import { Spinner } from '../components/Progress';
 
 export default function LoginPage() {
   const { setupRequired, login, setup } = useAuth();
-  const { resolved, toggle } = useTheme();
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
@@ -59,9 +57,6 @@ export default function LoginPage() {
     <div className="auth">
       <div className="auth-glow auth-glow-a" aria-hidden="true" />
       <div className="auth-glow auth-glow-b" aria-hidden="true" />
-      <button type="button" className="icon-btn auth-theme" onClick={toggle} aria-label="切换深浅色">
-        {resolved === 'dark' ? <Sun size={20} /> : <Moon size={20} />}
-      </button>
 
       <form className="auth-card" onSubmit={onSubmit} noValidate>
         <div className="auth-brand">

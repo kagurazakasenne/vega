@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -467,7 +468,16 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, _ model.Us
 		writeError(w, http.StatusInternalServerError, "无法读取媒体信息")
 		return
 	}
-	path, ready := s.engine.ResolveStream(ctx, mf)
+	plan, err := s.engine.StreamPlan(ctx, mf, r.URL.Query().Get("mode"), r.URL.Query().Get("h"))
+	if err != nil {
+		if errors.Is(err, library.ErrInvalidPlan) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "无法解析播放方式")
+		return
+	}
+	path, ready := s.engine.ResolveStream(ctx, mf, plan)
 	if !ready {
 		writeError(w, http.StatusConflict, "播放流尚未准备好")
 		return
@@ -492,16 +502,45 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, _ model.Us
 	http.ServeContent(w, r, "", st.ModTime(), f)
 }
 
+// decodePlayRequest reads an optional {mode, height} override body. An empty
+// body means "follow the server playback setting".
+func decodePlayRequest(w http.ResponseWriter, r *http.Request) (library.PlayRequest, error) {
+	var req library.PlayRequest
+	if r.Body == nil {
+		return req, nil
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		return req, errors.New("请求内容格式不正确")
+	}
+	return req, nil
+}
+
+// queryPlayRequest reads ?mode=&h= overrides from a GET prepare/status call.
+func queryPlayRequest(r *http.Request) library.PlayRequest {
+	q := r.URL.Query()
+	return library.PlayRequest{Mode: q.Get("mode"), Height: q.Get("h")}
+}
+
 func (s *Server) handlePrepare(w http.ResponseWriter, r *http.Request, _ model.User) {
 	id, ok := parseID(r, "id")
 	if !ok {
 		writeError(w, http.StatusBadRequest, "无效的媒体")
 		return
 	}
-	info, err := s.engine.Prepare(r.Context(), id)
+	req, err := decodePlayRequest(w, r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	info, err := s.engine.Prepare(r.Context(), id, req)
 	if err != nil {
 		if store.IsNotFound(err) {
 			writeError(w, http.StatusNotFound, "媒体不存在，请重新扫描")
+			return
+		}
+		if errors.Is(err, library.ErrInvalidPlan) {
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		slog.Warn("prepare failed", "media", id, "error", err)
@@ -517,10 +556,14 @@ func (s *Server) handlePrepareStatus(w http.ResponseWriter, r *http.Request, _ m
 		writeError(w, http.StatusBadRequest, "无效的媒体")
 		return
 	}
-	info, err := s.engine.PrepareStatus(r.Context(), id)
+	info, err := s.engine.PrepareStatus(r.Context(), id, queryPlayRequest(r))
 	if err != nil {
 		if store.IsNotFound(err) {
 			writeError(w, http.StatusNotFound, "媒体不存在，请重新扫描")
+			return
+		}
+		if errors.Is(err, library.ErrInvalidPlan) {
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "无法读取准备状态")

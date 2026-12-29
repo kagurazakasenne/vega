@@ -83,6 +83,13 @@ fun speedLabel(mode: String): String = when (mode) {
     else -> "直连"
 }
 
+fun modeLabel(mode: String, height: String = ""): String {
+    val base = speedLabel(mode)
+    if (mode != "transcode" || height.isBlank() || height == "auto") return base
+    val tag = if (height == "source") "原分辨率" else "${height}p"
+    return "$base · $tag"
+}
+
 fun libraryLabel(lib: String): String = when (lib) {
     "movies" -> "电影"
     "series" -> "剧集"

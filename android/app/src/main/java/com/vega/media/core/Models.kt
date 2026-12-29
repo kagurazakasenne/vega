@@ -164,6 +164,7 @@ data class PlayInfo(
     val etaSeconds: Long = 0,
     val message: String = "",
     val streamUrl: String = "",
+    val height: String = "",
     val hw: Boolean = false,
 ) {
     val isReady: Boolean get() = status == "ready"

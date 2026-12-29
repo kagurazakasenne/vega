@@ -1,6 +1,6 @@
 services:
   vega:
-    image: vega:1.1.0
+    image: vega:1.1.1
     container_name: vega
     restart: unless-stopped
     ports:

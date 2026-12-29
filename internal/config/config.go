@@ -30,7 +30,7 @@ type Config struct {
 
 func Load() Config {
 	return Config{
-		Version:          env("VEGA_VERSION", "1.1.0"),
+		Version:          env("VEGA_VERSION", "1.1.1"),
 		Port:             env("PORT", "8080"),
 		TLSPort:          env("TLS_PORT", "8443"),
 		DataDir:          env("DATA_DIR", "/data"),

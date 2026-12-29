@@ -194,6 +194,7 @@ type PlayInfo struct {
 	ETASeconds int64   `json:"eta_seconds,omitempty"`
 	Message    string  `json:"message,omitempty"`
 	StreamURL  string  `json:"stream_url"`
+	Height     string  `json:"height,omitempty"` // transcode target: auto | source | 1080 | 720 | 480 | 360
 	HW         bool    `json:"hw,omitempty"`
 }
 
@@ -237,6 +238,8 @@ type CacheStatus struct {
 	HWDevice            string     `json:"hw_device"`
 	HWBackend           string     `json:"hw_backend"`
 	HWChoice            string     `json:"hw_choice"` // auto | off | <gpu id>
+	PlayPolicy          string     `json:"play_policy"`      // auto | direct | remux | transcode
+	TranscodeHeight     string     `json:"transcode_height"` // auto | source | 1080 | 720 | 480 | 360
 	GPUs                []GPUInfo  `json:"gpus"`
 	Jobs                []PlayInfo `json:"jobs"`
 }

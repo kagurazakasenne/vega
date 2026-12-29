@@ -1,8 +1,7 @@
 import { useEffect } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Film, Headphones, Home, LogOut, Moon, Settings, Sun, Tv, UserRound } from 'lucide-react';
+import { Film, Headphones, Home, LogOut, Settings, Tv, UserRound } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { useTheme } from '../context/ThemeContext';
 import { usePlayer } from '../context/PlayerContext';
 import { LogoMark } from './Logo';
 import AudioPlayer from './AudioPlayer';
@@ -16,7 +15,6 @@ const NAV = [
 
 export default function AppShell() {
   const { user, logout } = useAuth();
-  const { resolved, toggle } = useTheme();
   const player = usePlayer();
   const location = useLocation();
   const isAdmin = user?.role === 'admin';
@@ -59,10 +57,6 @@ export default function AppShell() {
             <SettingsIcon size={19} />
             <span>{settingsItem.label}</span>
           </NavLink>
-          <button type="button" className="nav-item nav-button" onClick={toggle}>
-            {resolved === 'dark' ? <Sun size={19} /> : <Moon size={19} />}
-            <span>{resolved === 'dark' ? '切换到浅色' : '切换到深色'}</span>
-          </button>
           <div className="sidebar-user">
             <span className="avatar" aria-hidden="true">
               {initial}
@@ -83,9 +77,6 @@ export default function AppShell() {
           <LogoMark size={28} />
           <strong>Vega</strong>
         </div>
-        <button type="button" className="icon-btn" onClick={toggle} aria-label="切换深浅色">
-          {resolved === 'dark' ? <Sun size={20} /> : <Moon size={20} />}
-        </button>
       </header>
 
       <main className="main" key={location.pathname}>
